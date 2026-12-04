@@ -1,0 +1,40 @@
+[package]
+name = "laravel-cte"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Common table expressions (WITH, WITH RECURSIVE) for laravel-rust queries, ported from staudenmeir/laravel-cte"
+repository = "https://github.com/jfatr/laravel-cte-rs"
+readme = "README.md"
+keywords = ["laravel", "cte", "recursive", "sql", "eloquent"]
+categories = ["database", "web-programming"]
+
+[lib]
+name = "laravel_cte"
+
+[features]
+default = ["database-sqlite"]
+# laravel-rust refuses its `database` layer without a driver. An application already enables one
+# on its own `laravel` dependency; these features only matter for building this crate on its own.
+database-sqlite = ["laravel/database-sqlite"]
+database-postgres = ["laravel/database-postgres"]
+database-mysql = ["laravel/database-mysql"]
+
+[dependencies]
+# Caret requirement on purpose: an exact pin (`=0.2.x`) can't be combined with applications on
+# another 0.2 patch release.
+laravel = { package = "laravel-rust", version = "0.2", default-features = false }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
