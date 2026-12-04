@@ -1,4 +1,4 @@
-# laravel-cte
+# laravel-cte-rs
 
 Common table expressions (`with`, `with recursive`) for [laravel-rust](https://docs.rs/laravel-rust)
 queries, ported from [`staudenmeir/laravel-cte`](https://github.com/staudenmeir/laravel-cte).
@@ -10,7 +10,7 @@ PostgreSQL 12+, MySQL 8 and MariaDB 10.2+.
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "0.2", features = ["database-sqlite"] }
-laravel-cte = { git = "https://github.com/jfatr/laravel-cte-rs" }
+laravel-cte-rs = { git = "https://github.com/jfatr/laravel-cte-rs" }
 ```
 
 Requires Rust 1.99 and laravel-rust 0.2. The dependency on laravel-rust is a caret requirement, so
@@ -27,7 +27,7 @@ here: build the query and pass it.
 
 ```rust,ignore
 use laravel::db::{self, col};
-use laravel_cte::WithExpressions;
+use laravel_cte_rs::WithExpressions;
 
 #[derive(db::FromRow)]
 struct Row {
@@ -51,7 +51,7 @@ the builder's clauses before the first `with_*` call, or afterwards with `.scope
 ### Recursive expressions
 
 ```rust,ignore
-use laravel_cte::{Expression, WithExpressions};
+use laravel_cte_rs::{Expression, WithExpressions};
 
 let tree: Vec<User> = db::table("tree")
     .with_recursive_expression(
@@ -87,7 +87,7 @@ PostgreSQL and SQLite only; MySQL and MariaDB fail before the query runs.
 PHP's optional arguments are methods of `Cte`, which `with_cte` adds:
 
 ```rust,ignore
-use laravel_cte::{Cte, Cycle, Search};
+use laravel_cte_rs::{Cte, Cycle, Search};
 
 let numbers: Vec<Number> = db::table("numbers")
     .with_cte(
@@ -135,7 +135,7 @@ have no limit and fail before the query runs. (PHP compiles only SQL Server's
 ### Insert, update and delete queries
 
 ```rust,ignore
-use laravel_cte::{Assignments, WithExpressions};
+use laravel_cte_rs::{Assignments, WithExpressions};
 
 db::table("profiles")
     .with_expression("u", db::table("users").select(["id", "name"]))

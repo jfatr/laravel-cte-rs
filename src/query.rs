@@ -15,7 +15,7 @@ use crate::sql::{Fragment, find_keyword, quote, quote_path, top_level};
 ///
 /// ```no_run
 /// use laravel::db::{self, col};
-/// use laravel_cte::WithExpressions;
+/// use laravel_cte_rs::WithExpressions;
 ///
 /// # async fn example() -> laravel::Result<()> {
 /// #[derive(db::FromRow)]
@@ -167,7 +167,7 @@ impl CompiledSql {
 ///
 /// ```
 /// use laravel::db;
-/// use laravel_cte::Assignments;
+/// use laravel_cte_rs::Assignments;
 ///
 /// let values = Assignments::new()
 ///     .set("views", db::raw!("(select count(*) from u)"))
@@ -217,7 +217,7 @@ impl<M> CteQuery<M> {
     ///
     /// ```no_run
     /// use laravel::db::{self, col};
-    /// use laravel_cte::WithExpressions;
+    /// use laravel_cte_rs::WithExpressions;
     ///
     /// let query = db::table("u")
     ///     .with_expression("u", db::table("users"))
@@ -394,7 +394,7 @@ impl<M> CteQuery<M> {
     /// # use laravel::model::model;
     /// # #[model] pub struct User { pub id: i64, pub parent_id: Option<i64> }
     /// use laravel::db::{self, col};
-    /// use laravel_cte::{Expression, WithExpressions};
+    /// use laravel_cte_rs::{Expression, WithExpressions};
     ///
     /// # async fn example() -> laravel::Result<()> {
     /// let tree = db::table("tree")
@@ -586,7 +586,7 @@ impl Target {
         let top = top_level(driver, sql);
         let refuse = |what: &str| {
             Err(laravel::Error::msg(format!(
-                "laravel-cte can't compile `{statement}` from a query with {what}: {sql}"
+                "laravel-cte-rs can't compile `{statement}` from a query with {what}: {sql}"
             )))
         };
         if !sql.starts_with("select ") {
@@ -665,7 +665,7 @@ fn assignments(connection: &AnyConnection, values: &Assignments) -> laravel::Res
         .map(|(index, (_, value))| value.clone().alias(alias(index)))
         .collect();
     let sql = connection
-        .table("laravel_cte")
+        .table("laravel_cte_rs")
         .select(selections)
         .to_sql()?;
     let select = Fragment::compiled(driver, sql.text(), sql.bindings())?;
@@ -756,7 +756,7 @@ fn inline(connection: &AnyConnection, sql: &Fragment) -> laravel::Result<String>
             Value::Ulid(value) => Literal::from(value.map(|value| value.to_string())),
             other => {
                 return Err(laravel::Error::msg(format!(
-                    "laravel-cte can't write this value as a SQL literal; bind it with `get` instead: {other:?}"
+                    "laravel-cte-rs can't write this value as a SQL literal; bind it with `get` instead: {other:?}"
                 )));
             }
         };

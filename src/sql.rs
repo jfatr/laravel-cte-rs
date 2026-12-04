@@ -37,7 +37,7 @@ impl Fragment {
     ) -> laravel::Result<Self> {
         if sql.contains(MARK) {
             return Err(laravel::Error::msg(
-                "the SQL holds the character U+E000, which laravel-cte reserves for placeholders",
+                "the SQL holds the character U+E000, which laravel-cte-rs reserves for placeholders",
             ));
         }
         let mut text = String::with_capacity(sql.len());

@@ -8,7 +8,7 @@ mod common;
 
 use common::*;
 use laravel::db::{self, col};
-use laravel_cte::{Cte, Cycle, Expression, Search, WithExpressions};
+use laravel_cte_rs::{Cte, Cycle, Expression, Search, WithExpressions};
 
 #[laravel::test(app = sqlite)]
 async fn with_expression() -> laravel::Result<()> {

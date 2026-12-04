@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use laravel::db::{self, col};
-use laravel_cte::{Assignments, Expression, WithExpressions};
+use laravel_cte_rs::{Assignments, Expression, WithExpressions};
 
 fn tree() -> Expression {
     Expression::union_all(

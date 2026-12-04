@@ -16,7 +16,7 @@ mod common;
 
 use common::*;
 use laravel::db::{self, col};
-use laravel_cte::{Assignments, Cte, Cycle, Expression, Search, WithExpressions};
+use laravel_cte_rs::{Assignments, Cte, Cycle, Expression, Search, WithExpressions};
 
 #[derive(Debug, PartialEq, db::FromRow)]
 struct Visit {

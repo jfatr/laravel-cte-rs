@@ -1599,7 +1599,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-cte"
+name = "laravel-cte-rs"
 version = "0.1.0"
 dependencies = [
  "laravel-rust",

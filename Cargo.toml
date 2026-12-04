@@ -1,5 +1,5 @@
 [package]
-name = "laravel-cte"
+name = "laravel-cte-rs"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -11,7 +11,7 @@ keywords = ["laravel", "cte", "recursive", "sql", "eloquent"]
 categories = ["database", "web-programming"]
 
 [lib]
-name = "laravel_cte"
+name = "laravel_cte_rs"
 
 [features]
 default = ["database-sqlite"]

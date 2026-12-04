@@ -1,4 +1,4 @@
-# Conventions for laravel-cte
+# Conventions for laravel-cte-rs
 
 This crate is a package for [laravel-rust](https://docs.rs/laravel-rust), a port of
 [`staudenmeir/laravel-cte`](https://github.com/staudenmeir/laravel-cte). It follows the conventions

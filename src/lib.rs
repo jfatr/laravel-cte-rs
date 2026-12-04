@@ -7,7 +7,7 @@
 //!
 //! ```no_run
 //! use laravel::db::{self, col};
-//! use laravel_cte::{Expression, WithExpressions};
+//! use laravel_cte_rs::{Expression, WithExpressions};
 //!
 //! # async fn example() -> laravel::Result<()> {
 //! #[derive(db::FromRow)]

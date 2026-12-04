@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use laravel::db::{self, col};
-use laravel_cte::{Assignments, WithExpressions};
+use laravel_cte_rs::{Assignments, WithExpressions};
 
 async fn post_column(column: &str) -> laravel::Result<Vec<i64>> {
     db::table("posts").order_by("id").pluck(column).await

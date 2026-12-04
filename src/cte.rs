@@ -19,7 +19,7 @@ type Compile = dyn Fn(&AnyConnection) -> laravel::Result<Fragment> + Send + Sync
 ///
 /// ```no_run
 /// use laravel::db::{self, col};
-/// use laravel_cte::Expression;
+/// use laravel_cte_rs::Expression;
 ///
 /// let from_builder: Expression = db::table("users").filter(col("active").eq(true)).into();
 /// let from_sql: Expression = "select 1 union all select number + 1 from numbers where number < 10".into();
@@ -204,7 +204,7 @@ impl Search {
 ///
 /// ```no_run
 /// use laravel::db;
-/// use laravel_cte::{Cte, WithExpressions};
+/// use laravel_cte_rs::{Cte, WithExpressions};
 ///
 /// # async fn example() -> laravel::Result<()> {
 /// #[derive(db::FromRow)]
