@@ -56,11 +56,12 @@ impl Fragment {
                     next += 1;
                     next - 1
                 },
-                |number| number - 1,
+                |number| number.checked_sub(1).unwrap_or(usize::MAX),
             );
             let value = bindings.get(index).ok_or_else(|| {
                 laravel::Error::msg(format!(
-                    "the SQL has more placeholders than its {} bound values: {sql}",
+                    "the SQL has a placeholder `{}` with no bound value among its {}: {sql}",
+                    &sql[start..end],
                     bindings.len()
                 ))
             })?;
@@ -131,6 +132,7 @@ impl Fragment {
         (text, self.bindings.clone())
     }
 
+    #[cfg(test)]
     pub(crate) fn bindings(&self) -> &[Value<'static>] {
         &self.bindings
     }
@@ -157,7 +159,16 @@ impl Fragment {
 }
 
 /// Quote `identifier` as one name for `driver`, doubling the quote character inside it.
-pub(crate) fn quote(driver: Driver, identifier: &str) -> String {
+///
+/// # Errors
+///
+/// Fails when the name holds U+E000, which stands in for placeholders.
+pub(crate) fn quote(driver: Driver, identifier: &str) -> laravel::Result<String> {
+    if identifier.contains(MARK) {
+        return Err(laravel::Error::msg(format!(
+            "the name {identifier:?} holds the character U+E000, which laravel-cte-rs reserves for placeholders"
+        )));
+    }
     let quote = if driver == Driver::Postgres { '"' } else { '`' };
     let mut quoted = String::with_capacity(identifier.len() + 2);
     quoted.push(quote);
@@ -168,21 +179,22 @@ pub(crate) fn quote(driver: Driver, identifier: &str) -> String {
         quoted.push(character);
     }
     quoted.push(quote);
-    quoted
+    Ok(quoted)
 }
 
 /// Quote each dot-separated part of `path`, such as `posts.views`. A `*` part stays bare.
-pub(crate) fn quote_path(driver: Driver, path: &str) -> String {
-    path.split('.')
+pub(crate) fn quote_path(driver: Driver, path: &str) -> laravel::Result<String> {
+    Ok(path
+        .split('.')
         .map(|part| {
             if part == "*" {
-                part.to_owned()
+                Ok(part.to_owned())
             } else {
                 quote(driver, part)
             }
         })
-        .collect::<Vec<_>>()
-        .join(".")
+        .collect::<laravel::Result<Vec<_>>>()?
+        .join("."))
 }
 
 /// What the lexer reports: a placeholder, or code outside literals, identifiers and comments.
@@ -240,6 +252,29 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Skip a block comment from its `/*`. PostgreSQL nests block comments; the others end at the
+    /// first `*/`.
+    fn skip_block_comment(&mut self) {
+        let nested = self.driver == Driver::Postgres;
+        let mut depth = 0usize;
+        while self.at < self.bytes.len() {
+            match (self.bytes[self.at], self.bytes.get(self.at + 1).copied()) {
+                (b'/', Some(b'*')) if depth == 0 || nested => {
+                    depth += 1;
+                    self.at += 2;
+                }
+                (b'*', Some(b'/')) => {
+                    self.at += 2;
+                    depth -= 1;
+                    if depth == 0 {
+                        return;
+                    }
+                }
+                _ => self.at += 1,
+            }
+        }
+    }
+
     fn skip_until(&mut self, end: &str) {
         self.at = self.sql[self.at..]
             .find(end)
@@ -269,11 +304,18 @@ impl Iterator for Lexer<'_> {
                 }
                 b'"' => self.skip_quoted(b'"', mysql),
                 b'`' if self.driver != Driver::Postgres => self.skip_quoted(b'`', false),
-                b'-' if next == Some(b'-') => self.skip_until("\n"),
-                b'/' if next == Some(b'*') => {
-                    self.at += 2;
-                    self.skip_until("*/");
+                // MySQL and MariaDB start a `--` comment only before whitespace or a control
+                // character (`10--1` is arithmetic), and also take `#` comments.
+                b'-' if next == Some(b'-')
+                    && (!mysql
+                        || self.bytes.get(self.at + 2).is_none_or(|byte| {
+                            byte.is_ascii_whitespace() || byte.is_ascii_control()
+                        })) =>
+                {
+                    self.skip_until("\n");
                 }
+                b'#' if mysql => self.skip_until("\n"),
+                b'/' if next == Some(b'*') => self.skip_block_comment(),
                 b'?' if self.driver != Driver::Postgres => {
                     let start = self.at;
                     self.at += 1;
@@ -294,9 +336,8 @@ impl Iterator for Lexer<'_> {
                             || self.bytes[start - 1] == b'_');
                     if digits > 0 && !identifier {
                         self.at = start + 1 + digits;
-                        let number = self.sql[start + 1..self.at].parse().unwrap_or_else(|_| {
-                            unreachable!("the placeholder number is ASCII digits")
-                        });
+                        // Digits past `usize` name no bound value, as `$0` doesn't.
+                        let number = self.sql[start + 1..self.at].parse().unwrap_or(usize::MAX);
                         return Some(Token::Placeholder {
                             start,
                             end: self.at,
@@ -457,8 +498,49 @@ mod tests {
 
     #[test]
     fn identifiers_are_quoted_per_driver() {
-        assert_eq!(quote(Driver::Postgres, "a\"b"), "\"a\"\"b\"");
-        assert_eq!(quote(Driver::Sqlite, "a`b"), "`a``b`");
-        assert_eq!(quote_path(Driver::MySql, "posts.views"), "`posts`.`views`");
+        assert_eq!(quote(Driver::Postgres, "a\"b").unwrap(), "\"a\"\"b\"");
+        assert_eq!(quote(Driver::Sqlite, "a`b").unwrap(), "`a``b`");
+        assert_eq!(
+            quote_path(Driver::MySql, "posts.views").unwrap(),
+            "`posts`.`views`"
+        );
+        assert!(quote(Driver::Sqlite, "a\u{E000}").is_err());
+    }
+
+    #[test]
+    fn malformed_postgres_placeholders_fail() {
+        assert!(Fragment::compiled(Driver::Postgres, "select $0", &values(&[1])).is_err());
+        assert!(
+            Fragment::compiled(
+                Driver::Postgres,
+                "select $99999999999999999999999",
+                &values(&[1])
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn mysql_double_dash_needs_a_space_to_start_a_comment() {
+        let fragment =
+            Fragment::compiled(Driver::MySql, "select 10--? as n", &values(&[1])).unwrap();
+        assert_eq!(fragment.bindings().len(), 1);
+        let fragment =
+            Fragment::compiled(Driver::MySql, "select ? -- ?\n# ?\n", &values(&[1])).unwrap();
+        assert_eq!(fragment.bindings().len(), 1);
+    }
+
+    #[test]
+    fn postgres_block_comments_nest() {
+        let fragment = Fragment::compiled(
+            Driver::Postgres,
+            "select /* outer /* inner */ $2 */ $1::bigint",
+            &values(&[1]),
+        )
+        .unwrap();
+        assert_eq!(fragment.bindings(), values(&[1]).as_slice());
+        let fragment =
+            Fragment::compiled(Driver::Sqlite, "select /* a /* b */ ?", &values(&[1])).unwrap();
+        assert_eq!(fragment.bindings().len(), 1);
     }
 }

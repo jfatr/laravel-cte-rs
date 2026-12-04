@@ -245,3 +245,79 @@ async fn inline_sql_writes_values_as_literals() -> laravel::Result<()> {
     );
     Ok(())
 }
+
+#[laravel::test(app = sqlite)]
+async fn a_builder_with_its_own_connection_needs_it_named_again() -> laravel::Result<()> {
+    let query = || {
+        db::table("u")
+            .connection("sqlite")
+            .with_expression("u", db::table("users"))
+    };
+    let error = query().get::<Id>().await.unwrap_err();
+    assert!(
+        error.to_string().contains("CteQuery::connection"),
+        "{error}"
+    );
+
+    assert_eq!(query().connection("sqlite").get::<Id>().await?.len(), 4);
+    Ok(())
+}
+
+#[laravel::test(app = sqlite)]
+async fn builders_compile_for_the_statement_connection() -> laravel::Result<()> {
+    // The query names a connection that doesn't exist: `connection` names the statement's again,
+    // and the expression names the same one.
+    let rows: Vec<Id> = db::table("u")
+        .connection("missing")
+        .select(["id"])
+        .with_expression(
+            "u",
+            db::table("users")
+                .connection("sqlite")
+                .filter(col("id").gt(2)),
+        )
+        .connection("sqlite")
+        .get()
+        .await?;
+    assert_eq!(ids(&rows), [3, 4]);
+    Ok(())
+}
+
+#[laravel::test(app = sqlite)]
+async fn a_nested_query_takes_no_recursion_limit() -> laravel::Result<()> {
+    let inner = || {
+        db::table("u")
+            .with_expression("u", db::table("users"))
+            .recursion_limit(10)
+    };
+    let error = db::table("v")
+        .with_expression("v", inner())
+        .to_sql()
+        .unwrap_err();
+    assert!(error.to_string().contains("whole statement"), "{error}");
+    let error = inner().into_source("t").unwrap_err();
+    assert!(error.to_string().contains("whole statement"), "{error}");
+    let error = inner().to_inline_sql().unwrap_err();
+    assert!(error.to_string().contains("whole statement"), "{error}");
+    Ok(())
+}
+
+#[laravel::test(app = sqlite)]
+async fn count_of_a_join_selects_no_columns() -> laravel::Result<()> {
+    let queries = record_queries();
+    let count = db::table("posts")
+        .join("u", col("u.id").eq(col("posts.user_id")))
+        .with_expression("u", db::table("users"))
+        .count()
+        .await?;
+    assert_eq!(count, 2);
+    let recorded = take(&queries);
+    assert!(
+        recorded
+            .iter()
+            .any(|sql| sql.contains("from (select null from \"posts\"")
+                || sql.contains("from (select null from `posts`")),
+        "{recorded:?}"
+    );
+    Ok(())
+}

@@ -227,7 +227,7 @@ async fn mysql_recursion_limit() -> laravel::Result<()> {
         )
     };
     assert_eq!(
-        numbers().recursion_limit(101).get::<Number>().await?.len(),
+        numbers().recursion_limit(102).get::<Number>().await?.len(),
         102
     );
     assert!(numbers().recursion_limit(50).get::<Number>().await.is_err());

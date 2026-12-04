@@ -5,7 +5,7 @@ queries, ported from [`staudenmeir/laravel-cte`](https://github.com/staudenmeir/
 
 `with_expression`, `with_recursive_expression` and their siblings work on any `db::Builder`, table or
 model query, and run selects, inserts, updates and deletes with a `with` clause on SQLite 3.35+,
-PostgreSQL 12+, MySQL 8 and MariaDB 10.2+.
+PostgreSQL 14+, MySQL 8 and MariaDB 10.5.2+.
 
 ```toml
 [dependencies]
@@ -45,7 +45,8 @@ let rows: Vec<Row> = db::table("p")
 ```
 
 `with_expression` returns a `CteQuery`, which runs the statement: `get::<T>()`, `first::<T>()`,
-`count()`, `insert_using`, `update`, `delete`, and `to_sql()` / `into_query()` for anything else. Add
+`count()`, `insert_using`, `update`, `delete`, and `to_sql()` / `into_query()` for anything else. On
+MySQL, `count()` of an ordered join of tables that share a column name needs a select list. Add
 the builder's clauses before the first `with_*` call, or afterwards with `.scope(|query| ...)`.
 
 ### Recursive expressions
@@ -101,8 +102,8 @@ let numbers: Vec<Number> = db::table("numbers")
 `Cte::new(name, query)` / `Cte::recursive(name, query)` take `.columns([...])`, `.materialized()`,
 `.not_materialized()`, `.cycle(Cycle)` and `.search(Search)`.
 
-Raw SQL with values takes the connection's placeholders, numbered from 1 within the expression on
-PostgreSQL: `Expression::raw("select * from users where votes > ?", [100])`.
+Raw SQL with values takes the connection's placeholders: `?`, or `$1`, `$2`... numbered from 1
+within the expression on PostgreSQL, as in `Expression::raw("select * from users where votes > $1", [100])`.
 
 ### Cycle detection
 
@@ -114,10 +115,10 @@ db::table("tree").with_recursive_expression_and_cycle_detection(
 )
 ```
 
-PostgreSQL 14+ compiles `cycle "id" set "is_cycle" using "path"`, MariaDB 10.5.2+ `cycle id restrict`.
+PostgreSQL compiles `cycle "id" set "is_cycle" using "path"`, MariaDB `cycle id restrict`.
 MySQL and SQLite have no cycle detection and fail before the query runs.
 
-PostgreSQL 14+ also orders a recursive expression's rows with
+PostgreSQL also orders a recursive expression's rows with
 `Cte::recursive(..).search(Search::depth_first(["id"], "ord"))` (or `breadth_first`), which the PHP
 package doesn't offer.
 
@@ -129,7 +130,8 @@ db::table("numbers").with_recursive_expression("numbers", query).recursion_limit
 
 MySQL compiles the hint `/*+ SET_VAR(cte_max_recursion_depth = 1000) */` and fails past it; MariaDB
 compiles `set statement max_recursive_iterations = 1000 for ...` and stops there. PostgreSQL and SQLite
-have no limit and fail before the query runs. (PHP compiles only SQL Server's
+have no limit and fail before the query runs. The limit applies to a whole statement, so a query
+nested in an expression, `into_source` or `to_inline_sql` can't take one. (PHP compiles only SQL Server's
 `option (maxrecursion n)`.)
 
 ### Insert, update and delete queries
@@ -154,9 +156,11 @@ db::table("profiles")
     .await?;
 ```
 
-- An update or delete with joins, an ordering or a limit updates the rows whose `rowid` (SQLite) or
-  `ctid` (PostgreSQL) the query selects, as Laravel does. MySQL compiles joins as a multi-table
-  update or delete.
+- An update or delete with joins, an ordering or a limit updates the rows whose `rowid` (SQLite;
+  `_rowid_` or `oid` when a column shadows it) or `tableoid` and `ctid` (PostgreSQL, where a `ctid`
+  repeats across partitions) the query selects, as Laravel does. MySQL compiles joins as a
+  multi-table update or delete, which takes no ordering or limit, and no MySQL update or delete
+  takes an offset: those fail before the statement runs.
 - MariaDB has no `with` before `update` or `delete`, and fails before the statement runs (the PHP
   package skips those tests on MariaDB).
 - `insert_using` compiles `with ... insert into ...` on PostgreSQL and SQLite and
@@ -195,14 +199,18 @@ half of a tree) select the table's own columns with `db::table("users").select([
 
 laravel-rust 0.2 has no clause before `select` and no way to extend its compiler, so the crate
 compiles the builder with the public `Builder::to_sql`, writes the `with` clause before it, and runs
-the statement with `AnyConnection::query` on the connection that `.connection(name)` names, or the
-default one (`db::using_connection` and open transactions apply). The placeholders of each expression
+the statement with `AnyConnection::query` on the connection that `CteQuery::connection(name)` names,
+or the default one (`db::using_connection` and open transactions apply). Every builder, expressions
+included, is compiled for that connection. laravel-rust can't tell the crate which connection a
+builder names, so a builder with its own connection (`db::table(..).connection(name)`, or a model
+with `#[model(connection = ..)]`) fails unless `CteQuery::connection(name)` names it again, and an
+expression whose builder names another connection than the statement's fails. The placeholders of each expression
 and of the query are numbered again for the whole statement (`$1`, `$2`... on PostgreSQL).
 
 For `update` and `delete`, laravel-rust can't compile those statements to text, so the crate cuts the
 query's compiled select at its `from` and `where` (outside literals, quoted names and parentheses)
 and refuses anything it can't rewrite exactly: `distinct`, `group by`, `having`, a union, a row lock,
-or a subquery as the table. The assignments are compiled as the select list of a throwaway query.
+or a source that isn't a plain table. The assignments are compiled as the select list of a throwaway query.
 
 ## Compared with laravel-cte (PHP)
 
@@ -216,7 +224,7 @@ or a subquery as the table. The assignments are compiled as the select list of a
 | Query as a builder, a closure or SQL | ✓ | builder, `CteQuery` (nested `with`) or SQL; no closure (pass the builder) |
 | Values in raw SQL | via the builder | `Expression::raw(sql, values)` |
 | Recursive union of two builders | `$anchor->unionAll($recursive)` | `Expression::union_all(anchor, recursive)` |
-| `search depth/breadth first` | — | ✓ PostgreSQL 14+ (`Search`) |
+| `search depth/breadth first` | — | ✓ PostgreSQL (`Search`) |
 | `recursionLimit` | SQL Server only | MySQL (`SET_VAR` hint) and MariaDB (`max_recursive_iterations`); an error on PostgreSQL and SQLite |
 | Expressions on a union (`unionExpressions`) | ✓ | ✓ (`db::union_all([...]).with_expression(..)`) |
 | `insertUsing` | ✓ | ✓ `insert_using` |
@@ -236,6 +244,8 @@ or a subquery as the table. The assignments are compiled as the select list of a
 These would let the crate drop its SQL rewriting and keep eager loads. Each is a framework API, not
 something this crate can add:
 
+- **The connection a builder names** (`Builder::connection_name`), so a builder's own connection
+  could run the statement instead of failing.
 - **A `with` clause on `db::Builder`** (or a hook to prefix a compiled statement), so model queries
   could run through their own `get`, `paginate` and eager loads.
 - **A source for model queries** (`Builder<M>::from(source)`, Laravel's `Model::from('tree')`).

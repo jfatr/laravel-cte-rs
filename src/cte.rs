@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use laravel::db::{AnyConnection, Builder, Driver, Value, sqlx::AssertSqlSafe};
 
-use crate::query::CteQuery;
+use crate::query::{CteQuery, compile_builder};
 use crate::sql::{Fragment, quote};
 
 type Compile = dyn Fn(&AnyConnection) -> laravel::Result<Fragment> + Send + Sync;
@@ -14,7 +14,8 @@ type Compile = dyn Fn(&AnyConnection) -> laravel::Result<Fragment> + Send + Sync
 /// recursive union.
 ///
 /// It converts from a [`db::Builder`](Builder) (any model), a [`CteQuery`] (which nests its own
-/// expressions), and raw SQL as a `&str` or `String`. PHP's closure form is a builder here:
+/// expressions), and raw SQL as a `&str` or `String`.
+/// A builder compiles for the statement's connection; one that names another connection fails. PHP's closure form is a builder here:
 /// build the query and pass it.
 ///
 /// ```no_run
@@ -86,8 +87,7 @@ impl<M: Send + Sync + 'static> From<Builder<M>> for Expression {
     fn from(query: Builder<M>) -> Self {
         let query = Arc::new(query);
         Self(Arc::new(move |connection: &AnyConnection| {
-            let sql = query.to_sql()?;
-            Fragment::compiled(connection.driver(), sql.text(), sql.bindings())
+            compile_builder(connection, &query)
         }))
     }
 }
@@ -96,7 +96,7 @@ impl<M: Send + Sync + 'static> From<CteQuery<M>> for Expression {
     fn from(query: CteQuery<M>) -> Self {
         let query = Arc::new(query);
         Self(Arc::new(move |connection: &AnyConnection| {
-            query.compile_on(connection)
+            query.compile_nested(connection)
         }))
     }
 }
@@ -123,9 +123,9 @@ impl From<AssertSqlSafe<String>> for Expression {
 /// [`with_recursive_expression_and_cycle_detection`](crate::WithExpressions::with_recursive_expression_and_cycle_detection)
 /// adds.
 ///
-/// PostgreSQL 14+ compiles `cycle <columns> set <mark> using <path>`: the expression gains a
+/// PostgreSQL compiles `cycle <columns> set <mark> using <path>`: the expression gains a
 /// boolean `mark` column (default `is_cycle`) and an array `path` column (default `path`). MariaDB
-/// 10.5.2+ compiles `cycle <columns> restrict` and ignores the mark and path. MySQL and SQLite have
+/// compiles `cycle <columns> restrict` and ignores the mark and path. MySQL and SQLite have
 /// no cycle detection, and the query fails before it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cycle {
@@ -159,7 +159,7 @@ impl Cycle {
     }
 }
 
-/// The order PostgreSQL 14+ visits a recursive expression's rows in, as
+/// The order PostgreSQL visits a recursive expression's rows in, as
 /// `search depth|breadth first by <columns> set <column>`: the expression gains `column`, which
 /// sorts its rows in that order. No other database has it, and the query fails before it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,7 +261,7 @@ impl Cte {
         self
     }
 
-    /// Compute the expression once (`as materialized`), on PostgreSQL 12+ and SQLite 3.35+.
+    /// Compute the expression once (`as materialized`), on PostgreSQL and SQLite 3.35+.
     /// MySQL and MariaDB have no such option, and the query fails before it runs.
     #[must_use]
     pub fn materialized(mut self) -> Self {
@@ -270,7 +270,7 @@ impl Cte {
     }
 
     /// Let the database fold the expression into the query (`as not materialized`), on
-    /// PostgreSQL 12+ and SQLite 3.35+. MySQL and MariaDB fail as for [`materialized`](Self::materialized).
+    /// PostgreSQL and SQLite 3.35+. MySQL and MariaDB fail as for [`materialized`](Self::materialized).
     #[must_use]
     pub fn not_materialized(mut self) -> Self {
         self.materialized = Some(false);
@@ -297,10 +297,10 @@ impl Cte {
     /// `name [(columns)] as [materialized] (query) [search ...] [cycle ...]` for `connection`.
     pub(crate) fn compile(&self, connection: &AnyConnection) -> laravel::Result<Fragment> {
         let driver = connection.driver();
-        let mut sql = Fragment::text(quote(driver, &self.name));
+        let mut sql = Fragment::text(quote(driver, &self.name)?);
         if !self.columns.is_empty() {
             sql.push_str(" (")
-                .push_str(&columnize(driver, &self.columns))
+                .push_str(&columnize(driver, &self.columns)?)
                 .push_str(")");
         }
         sql.push_str(" as ");
@@ -326,23 +326,23 @@ impl Cte {
             } else {
                 " search depth first by "
             })
-            .push_str(&columnize(driver, &search.columns))
+            .push_str(&columnize(driver, &search.columns)?)
             .push_str(" set ")
-            .push_str(&quote(driver, &search.set));
+            .push_str(&quote(driver, &search.set)?);
         }
         if let Some(cycle) = &self.cycle {
             match driver {
                 Driver::Postgres => {
                     sql.push_str(" cycle ")
-                        .push_str(&columnize(driver, &cycle.columns))
+                        .push_str(&columnize(driver, &cycle.columns)?)
                         .push_str(" set ")
-                        .push_str(&quote(driver, &cycle.mark))
+                        .push_str(&quote(driver, &cycle.mark)?)
                         .push_str(" using ")
-                        .push_str(&quote(driver, &cycle.path));
+                        .push_str(&quote(driver, &cycle.path)?);
                 }
                 Driver::MariaDb => {
                     sql.push_str(" cycle ")
-                        .push_str(&columnize(driver, &cycle.columns))
+                        .push_str(&columnize(driver, &cycle.columns)?)
                         .push_str(" restrict");
                 }
                 _ => return Err(unsupported(driver, "cycle detection", &self.name)),
@@ -352,12 +352,12 @@ impl Cte {
     }
 }
 
-pub(crate) fn columnize(driver: Driver, columns: &[String]) -> String {
-    columns
+pub(crate) fn columnize(driver: Driver, columns: &[String]) -> laravel::Result<String> {
+    Ok(columns
         .iter()
         .map(|column| quote(driver, column))
-        .collect::<Vec<_>>()
-        .join(", ")
+        .collect::<laravel::Result<Vec<_>>>()?
+        .join(", "))
 }
 
 fn unsupported(driver: Driver, feature: &str, name: &str) -> laravel::Error {
