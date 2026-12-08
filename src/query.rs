@@ -3,8 +3,8 @@
 use std::fmt;
 
 use laravel::db::{
-    self, AnyConnection, AnyQuery, Builder, Driver, Expr, FromRow, IntoExpr, Literal, Source,
-    Value, sqlx::AssertSqlSafe,
+    self, AssertSqlSafe, Builder, Connection, Driver, Expr, FromRow, IntoExpr, Literal, Query,
+    Source, Value,
 };
 
 use crate::cte::{Cte, Cycle, Expression, columnize};
@@ -100,7 +100,7 @@ impl<M> WithExpressions<M> for CteQuery<M> {
 
 /// A query builder with common table expressions, which runs as `with [recursive] ... <query>`.
 ///
-/// laravel-rust 0.2 has no clause before `select`, so this type compiles the builder with
+/// laravel-rust 0.3 has no clause before `select`, so this type compiles the builder with
 /// [`Builder::to_sql`], puts the `with` clause before it, and runs the statement as raw SQL on the
 /// connection. Change the builder's clauses with [`scope`](Self::scope).
 ///
@@ -110,7 +110,7 @@ impl<M> WithExpressions<M> for CteQuery<M> {
 /// another connection fails. A builder that names its own connection
 /// (`.connection(..)` before the first `with_*` call, or a model with
 /// `#[model(connection = "..")]`) fails unless `.connection("..")` here names it again:
-/// laravel-rust 0.2 doesn't tell this crate which connection a builder names.
+/// laravel-rust 0.3 doesn't tell this crate which connection a builder names.
 ///
 /// Rows are read with [`FromRow`], which models implement. Eager loads (`with`, `with_count`) on
 /// the builder don't run: see the README for a model query that keeps them.
@@ -246,10 +246,10 @@ impl<M> CteQuery<M> {
     /// The connection the statement runs on: the one [`connection`](Self::connection) names, or
     /// the default one for a builder on the default connection.
     ///
-    /// laravel-rust 0.2 has no accessor for the connection a builder names, so its `Debug`
+    /// laravel-rust 0.3 has no accessor for the connection a builder names, so its `Debug`
     /// output tells: anything but `on: Default` (a named connection, a model's own, or an output
     /// this crate doesn't know) fails rather than run the statement on the wrong database.
-    fn resolve(&self) -> laravel::Result<AnyConnection> {
+    fn resolve(&self) -> laravel::Result<Connection> {
         match &self.connection {
             Some(name) => db::connection(name),
             None if runs_on(&self.query, None) => db::default_connection(),
@@ -260,7 +260,7 @@ impl<M> CteQuery<M> {
     }
 
     /// `with [recursive] a as (...), b as (...) `, or nothing without expressions.
-    fn with_clause(&self, connection: &AnyConnection) -> laravel::Result<Fragment> {
+    fn with_clause(&self, connection: &Connection) -> laravel::Result<Fragment> {
         let mut sql = Fragment::default();
         if self.expressions.is_empty() {
             return Ok(sql);
@@ -280,14 +280,14 @@ impl<M> CteQuery<M> {
     }
 
     /// The builder's select.
-    fn body(&self, connection: &AnyConnection) -> laravel::Result<Fragment> {
+    fn body(&self, connection: &Connection) -> laravel::Result<Fragment> {
         compile_builder(connection, &self.query)
     }
 
     /// `with` + `statement`, whose first word is its keyword, with the recursion limit.
     fn statement(
         &self,
-        connection: &AnyConnection,
+        connection: &Connection,
         statement: &Fragment,
     ) -> laravel::Result<Fragment> {
         let with = self.with_clause(connection)?;
@@ -312,14 +312,14 @@ impl<M> CteQuery<M> {
     }
 
     /// The whole select, as a statement of its own, with the recursion limit.
-    fn compile_on(&self, connection: &AnyConnection) -> laravel::Result<Fragment> {
+    fn compile_on(&self, connection: &Connection) -> laravel::Result<Fragment> {
         self.statement(connection, &self.body(connection)?)
     }
 
     /// The select inside another statement, as [`Expression`] and [`into_source`](Self::into_source)
     /// nest it. A recursion limit applies to a whole statement (MySQL's hint and MariaDB's
     /// `set statement` are valid only on the outermost one), so a nested query can't take one.
-    pub(crate) fn compile_nested(&self, connection: &AnyConnection) -> laravel::Result<Fragment> {
+    pub(crate) fn compile_nested(&self, connection: &Connection) -> laravel::Result<Fragment> {
         if self.recursion_limit.is_some() {
             return Err(laravel::Error::msg(
                 "`recursion_limit` applies to a whole statement: set it on the outermost query, not on a query nested in an expression, a derived table or inline SQL",
@@ -351,7 +351,7 @@ impl<M> CteQuery<M> {
     /// # Errors
     ///
     /// Fails as [`to_sql`](Self::to_sql) does.
-    pub fn into_query(&self) -> laravel::Result<AnyQuery<'static>> {
+    pub fn into_query(&self) -> laravel::Result<Query<'static>> {
         let connection = self.resolve()?;
         let sql = self.compile_on(&connection)?;
         Ok(run(&connection, &sql))
@@ -433,7 +433,7 @@ impl<M> CteQuery<M> {
     /// The select as a derived table named `alias`, `(with ... select ...) as alias`, for a join
     /// or `db::table`. Its values are inlined as [`to_inline_sql`](Self::to_inline_sql) does.
     ///
-    /// A model query can't read from another table in laravel-rust 0.2, but it can join this one
+    /// A model query can't read from another table in laravel-rust 0.3, but it can join this one
     /// and keep its eager loads:
     ///
     /// ```no_run
@@ -606,7 +606,7 @@ impl<M> CteQuery<M> {
 /// `ctid` is unique only within one partition of a table.
 async fn push_row_filter(
     statement: &mut Fragment,
-    connection: &AnyConnection,
+    connection: &Connection,
     target: &Target,
 ) -> laravel::Result<()> {
     let qualifier = &target.qualifier;
@@ -640,7 +640,7 @@ async fn push_row_filter(
 /// a schema-qualified one as written, an unqualified one in `temp` before `main`. A table found in
 /// neither (in an attached database, say) fails rather than read another table's columns.
 async fn sqlite_columns(
-    connection: &AnyConnection,
+    connection: &Connection,
     target: &Target,
 ) -> laravel::Result<Vec<db::schema::Column>> {
     let candidates = if target.name.contains('.') {
@@ -822,7 +822,7 @@ fn plain_table(driver: Driver, text: &str) -> Option<(Vec<String>, Option<String
 
 /// `col = expr, ...`, each value compiled by the framework as the select list of a throwaway
 /// query, `select <value> as "laravel_cte_set" from "laravel_cte_rs"`.
-fn assignments(connection: &AnyConnection, values: &Assignments) -> laravel::Result<Fragment> {
+fn assignments(connection: &Connection, values: &Assignments) -> laravel::Result<Fragment> {
     const ALIAS: &str = "laravel_cte_set";
     const TABLE: &str = "laravel_cte_rs";
     let driver = connection.driver();
@@ -864,11 +864,11 @@ fn assignments(connection: &AnyConnection, values: &Assignments) -> laravel::Res
 
 /// Whether `builder` runs on the default connection, or on `connection` by its name.
 ///
-/// laravel-rust 0.2 has no accessor for the connection a builder names (the README asks for
+/// laravel-rust 0.3 has no accessor for the connection a builder names (the README asks for
 /// one), so its `Debug` output tells. It fails closed: a bound connection, another name or a
 /// `Debug` format this crate doesn't know count as another connection, so a statement never runs
 /// on a database its builders didn't name.
-fn runs_on<M>(builder: &Builder<M>, connection: Option<&AnyConnection>) -> bool {
+fn runs_on<M>(builder: &Builder<M>, connection: Option<&Connection>) -> bool {
     let debug = format!("{builder:?}");
     debug.starts_with("Builder { on: Default,")
         || connection.is_some_and(|connection| {
@@ -884,7 +884,7 @@ fn runs_on<M>(builder: &Builder<M>, connection: Option<&AnyConnection>) -> bool 
 /// Fails when the builder names another connection than the statement's: an expression always
 /// runs on the statement's connection.
 pub(crate) fn compile_builder<M>(
-    connection: &AnyConnection,
+    connection: &Connection,
     builder: &Builder<M>,
 ) -> laravel::Result<Fragment> {
     const ALIAS: &str = "laravel_cte_rs";
@@ -952,15 +952,15 @@ fn no_recursion_limit(driver: Driver) -> laravel::Error {
 }
 
 /// `sql` as a raw query on `connection`, with its values bound.
-fn run(connection: &AnyConnection, sql: &Fragment) -> AnyQuery<'static> {
+fn run(connection: &Connection, sql: &Fragment) -> Query<'static> {
     let (text, bindings) = sql.render(connection.driver());
     bindings
         .into_iter()
-        .fold(connection.query(AssertSqlSafe(text)), AnyQuery::bind)
+        .fold(connection.query(AssertSqlSafe(text)), Query::bind)
 }
 
 /// `sql` with each value written as a literal of `connection`'s dialect.
-fn inline(connection: &AnyConnection, sql: &Fragment) -> laravel::Result<String> {
+fn inline(connection: &Connection, sql: &Fragment) -> laravel::Result<String> {
     sql.inline(|value| {
         let literal = match value {
             Value::Boolean(value) => Literal::from(*value),

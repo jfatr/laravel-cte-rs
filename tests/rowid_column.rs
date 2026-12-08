@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use laravel::db::{self, col, sqlx::AssertSqlSafe};
+use laravel::db::{self, AssertSqlSafe, col};
 use laravel_cte_rs::WithExpressions;
 
 #[laravel::test(app = sqlite)]

@@ -9,12 +9,12 @@ PostgreSQL 14+, MySQL 8 and MariaDB 10.5.2+.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.2", features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "0.3", features = ["database-sqlite"] }
 laravel-cte-rs = { git = "https://github.com/jfatr/laravel-cte-rs" }
 ```
 
-Requires Rust 1.99 and laravel-rust 0.2. The dependency on laravel-rust is a caret requirement, so
-it combines with any 0.2.x application. The crate's `database-sqlite` (default),
+Requires Rust 1.99 and laravel-rust 0.3. The dependency on laravel-rust is a caret requirement, so
+it combines with any 0.3.x application. The crate's `database-sqlite` (default),
 `database-postgres` and `database-mysql` features only matter when it is built on its own; an
 application already picks its driver on its own `laravel` dependency.
 
@@ -197,9 +197,9 @@ half of a tree) select the table's own columns with `db::table("users").select([
 
 ## How it works
 
-laravel-rust 0.2 has no clause before `select` and no way to extend its compiler, so the crate
+laravel-rust 0.3 has no clause before `select` and no way to extend its compiler, so the crate
 compiles the builder with the public `Builder::to_sql`, writes the `with` clause before it, and runs
-the statement with `AnyConnection::query` on the connection that `CteQuery::connection(name)` names,
+the statement with `Connection::query` on the connection that `CteQuery::connection(name)` names,
 or the default one (`db::using_connection` and open transactions apply). Every builder, expressions
 included, is compiled for that connection. laravel-rust can't tell the crate which connection a
 builder names, so a builder with its own connection (`db::table(..).connection(name)`, or a model
