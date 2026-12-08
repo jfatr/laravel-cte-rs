@@ -3,12 +3,12 @@
 use std::fmt;
 use std::sync::Arc;
 
-use laravel::db::{AnyConnection, Builder, Driver, Value, sqlx::AssertSqlSafe};
+use laravel::db::{AssertSqlSafe, Builder, Connection, Driver, Value};
 
 use crate::query::{CteQuery, compile_builder};
 use crate::sql::{Fragment, quote};
 
-type Compile = dyn Fn(&AnyConnection) -> laravel::Result<Fragment> + Send + Sync;
+type Compile = dyn Fn(&Connection) -> laravel::Result<Fragment> + Send + Sync;
 
 /// The query of a common table expression: a query builder, raw SQL, or the two halves of a
 /// recursive union.
@@ -48,7 +48,7 @@ impl Expression {
     ) -> Self {
         let sql = sql.into();
         let bindings: Vec<Value<'static>> = bindings.into_iter().map(Into::into).collect();
-        Self(Arc::new(move |connection: &AnyConnection| {
+        Self(Arc::new(move |connection: &Connection| {
             Fragment::compiled(connection.driver(), &sql, &bindings)
         }))
     }
@@ -69,7 +69,7 @@ impl Expression {
     }
 
     fn compound(anchor: Self, recursive: Self, operator: &'static str) -> Self {
-        Self(Arc::new(move |connection: &AnyConnection| {
+        Self(Arc::new(move |connection: &Connection| {
             let mut fragment = anchor.compile(connection)?;
             fragment
                 .push_str(operator)
@@ -78,7 +78,7 @@ impl Expression {
         }))
     }
 
-    pub(crate) fn compile(&self, connection: &AnyConnection) -> laravel::Result<Fragment> {
+    pub(crate) fn compile(&self, connection: &Connection) -> laravel::Result<Fragment> {
         (self.0)(connection)
     }
 }
@@ -86,7 +86,7 @@ impl Expression {
 impl<M: Send + Sync + 'static> From<Builder<M>> for Expression {
     fn from(query: Builder<M>) -> Self {
         let query = Arc::new(query);
-        Self(Arc::new(move |connection: &AnyConnection| {
+        Self(Arc::new(move |connection: &Connection| {
             compile_builder(connection, &query)
         }))
     }
@@ -95,7 +95,7 @@ impl<M: Send + Sync + 'static> From<Builder<M>> for Expression {
 impl<M: Send + Sync + 'static> From<CteQuery<M>> for Expression {
     fn from(query: CteQuery<M>) -> Self {
         let query = Arc::new(query);
-        Self(Arc::new(move |connection: &AnyConnection| {
+        Self(Arc::new(move |connection: &Connection| {
             query.compile_nested(connection)
         }))
     }
@@ -295,7 +295,7 @@ impl Cte {
     }
 
     /// `name [(columns)] as [materialized] (query) [search ...] [cycle ...]` for `connection`.
-    pub(crate) fn compile(&self, connection: &AnyConnection) -> laravel::Result<Fragment> {
+    pub(crate) fn compile(&self, connection: &Connection) -> laravel::Result<Fragment> {
         let driver = connection.driver();
         let mut sql = Fragment::text(quote(driver, &self.name)?);
         if !self.columns.is_empty() {

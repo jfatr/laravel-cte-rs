@@ -10,7 +10,7 @@
 mod common;
 
 use common::*;
-use laravel::db::{self, col, sqlx::AssertSqlSafe};
+use laravel::db::{self, AssertSqlSafe, col};
 use laravel_cte_rs::WithExpressions;
 
 async fn statement(sql: &str) -> laravel::Result<()> {
