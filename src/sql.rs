@@ -113,23 +113,24 @@ impl Fragment {
     }
 
     /// The text with the driver's placeholders, numbered from `$1` on PostgreSQL, and the values.
-    pub(crate) fn render(&self, driver: Driver) -> (String, Vec<Value<'static>>) {
+    pub(crate) fn render(self, driver: Driver) -> (String, Vec<Value<'static>>) {
+        use std::fmt::Write as _;
+        if self.bindings.is_empty() {
+            return (self.text, self.bindings);
+        }
         let mut text = String::with_capacity(self.text.len() + self.bindings.len() * 2);
-        let mut number = 0;
-        for character in self.text.chars() {
-            if character == MARK {
-                number += 1;
+        for (index, part) in self.text.split(MARK).enumerate() {
+            if index != 0 {
                 if driver == Driver::Postgres {
-                    text.push('$');
-                    text.push_str(&number.to_string());
+                    write!(text, "${index}")
+                        .unwrap_or_else(|_| unreachable!("writing to a String cannot fail"));
                 } else {
                     text.push('?');
                 }
-            } else {
-                text.push(character);
             }
+            text.push_str(part);
         }
-        (text, self.bindings.clone())
+        (text, self.bindings)
     }
 
     #[cfg(test)]
@@ -144,15 +145,14 @@ impl Fragment {
     ) -> laravel::Result<String> {
         let mut text = String::with_capacity(self.text.len());
         let mut values = self.bindings.iter();
-        for character in self.text.chars() {
-            if character == MARK {
+        for (index, part) in self.text.split(MARK).enumerate() {
+            if index != 0 {
                 let value = values
                     .next()
                     .unwrap_or_else(|| unreachable!("a fragment has one value per mark"));
                 text.push_str(&literal(value)?);
-            } else {
-                text.push(character);
             }
+            text.push_str(part);
         }
         Ok(text)
     }
@@ -456,6 +456,21 @@ mod tests {
             "select $1, $2 where a = $3 and b = 'x$1' and c = $$y $1$$"
         );
         assert_eq!(bindings, values(&[1, 2, 3]));
+    }
+
+    #[test]
+    fn rendering_moves_bindings_and_preserves_unicode_and_repeated_parameters() {
+        let fragment = Fragment::compiled(
+            Driver::Postgres,
+            "$2 || 'Málaga 東京' || $1 || $2",
+            &values(&[7, 9]),
+        )
+        .unwrap();
+        let storage = fragment.bindings().as_ptr();
+        let (sql, params) = fragment.render(Driver::Postgres);
+        assert_eq!(sql, "$1 || 'Málaga 東京' || $2 || $3");
+        assert_eq!(params, values(&[9, 7, 9]));
+        assert_eq!(storage, params.as_ptr());
     }
 
     #[test]

@@ -321,3 +321,15 @@ async fn count_of_a_join_selects_no_columns() -> laravel::Result<()> {
     );
     Ok(())
 }
+
+#[laravel::test(app = sqlite)]
+async fn inline_ulids_follow_the_framework_binding_format() -> laravel::Result<()> {
+    let id: laravel::str::Ulid = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
+    let query = db::table("u")
+        .filter(col("name").eq(id))
+        .with_expression("u", db::table("users"));
+    let compiled = query.to_sql()?;
+    assert_eq!(compiled.bindings(), &[db::Value::Ulid(Some(id))]);
+    assert!(query.to_inline_sql()?.ends_with(&format!("= '{id}'")));
+    Ok(())
+}
