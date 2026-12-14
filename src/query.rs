@@ -354,7 +354,7 @@ impl<M> CteQuery<M> {
     pub fn into_query(&self) -> laravel::Result<Query<'static>> {
         let connection = self.resolve()?;
         let sql = self.compile_on(&connection)?;
-        Ok(run(&connection, &sql))
+        Ok(run(&connection, sql))
     }
 
     /// Fetch every row, read into `T`: a `#[derive(db::FromRow)]` struct or a model.
@@ -411,7 +411,7 @@ impl<M> CteQuery<M> {
             .push(&body)
             .push_str(") as ")
             .push_str(&quote(driver, "laravel_cte_count")?);
-        let count: Option<i64> = run(&connection, &self.statement(&connection, &count)?)
+        let count: Option<i64> = run(&connection, self.statement(&connection, &count)?)
             .scalar()
             .await?;
         Ok(count.map_or(0, |count| u64::try_from(count).unwrap_or(0)))
@@ -521,7 +521,7 @@ impl<M> CteQuery<M> {
             insert.push(&select);
             self.statement(&connection, &insert)?
         };
-        Ok(run(&connection, &sql).insert().await?.rows_affected())
+        Ok(run(&connection, sql).insert().await?.rows_affected())
     }
 
     /// Update the rows the builder matches, as `with ... update <table> set ... where ...`.
@@ -560,7 +560,7 @@ impl<M> CteQuery<M> {
             update.push(&target.table).push_str(" set ").push(&set);
             push_row_filter(&mut update, &connection, &target).await?;
         }
-        run(&connection, &self.statement(&connection, &update.trim())?)
+        run(&connection, self.statement(&connection, &update.trim())?)
             .update()
             .await
     }
@@ -594,7 +594,7 @@ impl<M> CteQuery<M> {
             delete.push_str("from ").push(&target.table);
             push_row_filter(&mut delete, &connection, &target).await?;
         }
-        run(&connection, &self.statement(&connection, &delete.trim())?)
+        run(&connection, self.statement(&connection, &delete.trim())?)
             .delete()
             .await
     }
@@ -952,7 +952,7 @@ fn no_recursion_limit(driver: Driver) -> laravel::Error {
 }
 
 /// `sql` as a raw query on `connection`, with its values bound.
-fn run(connection: &Connection, sql: &Fragment) -> Query<'static> {
+fn run(connection: &Connection, sql: Fragment) -> Query<'static> {
     let (text, bindings) = sql.render(connection.driver());
     bindings
         .into_iter()
@@ -970,8 +970,8 @@ fn inline(connection: &Connection, sql: &Fragment) -> laravel::Result<String> {
             Value::UnsignedInteger(value) => Literal::from(*value),
             Value::Real(value) => Literal::from(*value),
             Value::Double(value) => Literal::from(*value),
-            Value::Text(value) => Literal::from(value.as_ref().map(ToString::to_string)),
-            Value::Binary(value) => Literal::from(value.as_ref().map(|bytes| bytes.to_vec())),
+            Value::Text(value) => Literal::from(value.as_deref()),
+            Value::Binary(value) => Literal::from(value.as_deref()),
             Value::Uuid(value) => Literal::from(value.map(|value| value.to_string())),
             Value::Ulid(value) => Literal::from(value.map(|value| value.to_string())),
             other => {
