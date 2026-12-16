@@ -7,7 +7,7 @@
 mod common;
 
 use common::*;
-use laravel::db::{self, col};
+use laravel::db::{self, AssertSqlSafe, col};
 use laravel_cte_rs::{Cte, Cycle, Expression, Search, WithExpressions};
 
 #[laravel::test(app = sqlite)]
@@ -325,11 +325,29 @@ async fn count_of_a_join_selects_no_columns() -> laravel::Result<()> {
 #[laravel::test(app = sqlite)]
 async fn inline_ulids_follow_the_framework_binding_format() -> laravel::Result<()> {
     let id: laravel::str::Ulid = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
+    db::table("users")
+        .insert(
+            db::Values::new()
+                .set("id", 5)
+                .set("name", id.to_string())
+                .set("followers", 50),
+        )
+        .await?;
     let query = db::table("u")
+        .select(["u.id"])
         .filter(col("name").eq(id))
         .with_expression("u", db::table("users"));
     let compiled = query.to_sql()?;
     assert_eq!(compiled.bindings(), &[db::Value::Ulid(Some(id))]);
-    assert!(query.to_inline_sql()?.ends_with(&format!("= '{id}'")));
+    let inline = query.to_inline_sql()?;
+    assert!(inline.ends_with(&format!("= '{id}'")), "{inline}");
+
+    let bound: Vec<Id> = query.get().await?;
+    let inlined: Vec<Id> = db::default_connection()?
+        .query(AssertSqlSafe(inline))
+        .select_as()
+        .await?;
+    assert_eq!(ids(&bound), [5]);
+    assert_eq!(ids(&inlined), [5]);
     Ok(())
 }
