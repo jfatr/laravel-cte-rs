@@ -100,7 +100,7 @@ impl<M> WithExpressions<M> for CteQuery<M> {
 
 /// A query builder with common table expressions, which runs as `with [recursive] ... <query>`.
 ///
-/// laravel-rust 0.3 has no clause before `select`, so this type compiles the builder with
+/// laravel-rust 0.4 has no clause before `select`, so this type compiles the builder with
 /// [`Builder::to_sql`], puts the `with` clause before it, and runs the statement as raw SQL on the
 /// connection. Change the builder's clauses with [`scope`](Self::scope).
 ///
@@ -110,10 +110,11 @@ impl<M> WithExpressions<M> for CteQuery<M> {
 /// another connection fails. A builder that names its own connection
 /// (`.connection(..)` before the first `with_*` call, or a model with
 /// `#[model(connection = "..")]`) fails unless `.connection("..")` here names it again:
-/// laravel-rust 0.3 doesn't tell this crate which connection a builder names.
+/// laravel-rust 0.4 doesn't tell this crate which connection a builder names.
 ///
 /// Rows are read with [`FromRow`], which models implement. Eager loads (`with`, `with_count`) on
-/// the builder don't run: see the README for a model query that keeps them.
+/// the builder don't run: load relations on the models read with `laravel::model::ModelList::load`,
+/// or see the README for a model query that keeps them.
 #[must_use = "a query does nothing until it runs"]
 pub struct CteQuery<M = ()> {
     query: Builder<M>,
@@ -246,7 +247,7 @@ impl<M> CteQuery<M> {
     /// The connection the statement runs on: the one [`connection`](Self::connection) names, or
     /// the default one for a builder on the default connection.
     ///
-    /// laravel-rust 0.3 has no accessor for the connection a builder names, so its `Debug`
+    /// laravel-rust 0.4 has no accessor for the connection a builder names, so its `Debug`
     /// output tells: anything but `on: Default` (a named connection, a model's own, or an output
     /// this crate doesn't know) fails rather than run the statement on the wrong database.
     fn resolve(&self) -> laravel::Result<Connection> {
@@ -433,7 +434,7 @@ impl<M> CteQuery<M> {
     /// The select as a derived table named `alias`, `(with ... select ...) as alias`, for a join
     /// or `db::table`. Its values are inlined as [`to_inline_sql`](Self::to_inline_sql) does.
     ///
-    /// A model query can't read from another table in laravel-rust 0.3, but it can join this one
+    /// A model query can't read from another table in laravel-rust 0.4, but it can join this one
     /// and keep its eager loads:
     ///
     /// ```no_run
@@ -864,7 +865,7 @@ fn assignments(connection: &Connection, values: &Assignments) -> laravel::Result
 
 /// Whether `builder` runs on the default connection, or on `connection` by its name.
 ///
-/// laravel-rust 0.3 has no accessor for the connection a builder names (the README asks for
+/// laravel-rust 0.4 has no accessor for the connection a builder names (the README asks for
 /// one), so its `Debug` output tells. It fails closed: a bound connection, another name or a
 /// `Debug` format this crate doesn't know count as another connection, so a statement never runs
 /// on a database its builders didn't name.
