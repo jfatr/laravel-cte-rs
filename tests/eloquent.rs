@@ -6,6 +6,7 @@ mod common;
 
 use common::*;
 use laravel::db::{self, col};
+use laravel::model::ModelList;
 use laravel_cte_rs::{Assignments, Expression, WithExpressions};
 
 fn tree() -> Expression {
@@ -97,5 +98,21 @@ async fn model_update_and_delete() -> laravel::Result<()> {
         .delete()
         .await?;
     assert_eq!(Post::query().count().await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = sqlite)]
+async fn models_read_with_expressions_load_their_relations() -> laravel::Result<()> {
+    let mut posts: Vec<Post> = db::table("p")
+        .order_by("id")
+        .with_expression("p", db::table("posts"))
+        .get()
+        .await?;
+    posts.load(Post::user).await?;
+
+    assert!(!posts.is_empty());
+    for post in &posts {
+        assert_eq!(post.user.try_loaded().unwrap().id, post.user_id);
+    }
     Ok(())
 }

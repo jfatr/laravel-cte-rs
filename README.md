@@ -9,12 +9,13 @@ PostgreSQL 14+, MySQL 8 and MariaDB 10.5.2+.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.3", features = ["database-sqlite"] }
-laravel-cte-rs = { git = "https://github.com/jfatr/laravel-cte-rs" }
+laravel = { package = "laravel-rust", version = "0.4", features = ["database-sqlite"] }
+laravel-cte-rs = "0.3"
 ```
 
-Requires Rust 1.99 and laravel-rust 0.3. The dependency on laravel-rust is a caret requirement, so
-it combines with any 0.3.x application. The crate's `database-sqlite` (default),
+Requires Rust 1.99 and laravel-rust 0.4. The dependency on laravel-rust is a caret requirement, so
+it combines with any 0.4.x application. An application still on laravel-rust 0.3 uses
+`laravel-cte-rs = "0.2"` (0.2.1). The crate's `database-sqlite` (default),
 `database-postgres` and `database-mysql` features only matter when it is built on its own; an
 application already picks its driver on its own `laravel` dependency.
 
@@ -178,9 +179,22 @@ let users: Vec<User> = User::query()
     .await?;
 ```
 
-The statement runs as raw SQL, so the builder's eager loads (`with`, `with_count`) don't run. A model
-query that needs them joins the expression as a derived table instead; `into_source` writes its
-values as literals:
+The statement runs as raw SQL, so the builder's eager loads (`with`, `with_count`) don't run. Load
+the relations on the models you read with `load` (or `load_missing`, `load_count`...) from
+`laravel::model::ModelList`, which queries each model's own connection:
+
+```rust,ignore
+use laravel::model::ModelList;
+
+let mut posts: Vec<Post> = db::table("p")
+    .with_expression("p", db::table("posts"))
+    .get()
+    .await?;
+posts.load(Post::user).await?;
+```
+
+Or join the expression to the model query as a derived table, so its own eager loads run;
+`into_source` writes the expression's values as literals:
 
 ```rust,ignore
 let tree = db::table("tree").select(["id"]).with_recursive_expression("tree", query);
@@ -197,7 +211,7 @@ half of a tree) select the table's own columns with `db::table("users").select([
 
 ## How it works
 
-laravel-rust 0.3 has no clause before `select` and no way to extend its compiler, so the crate
+laravel-rust 0.4 has no clause before `select` and no way to extend its compiler, so the crate
 compiles the builder with the public `Builder::to_sql`, writes the `with` clause before it, and runs
 the statement with `Connection::query` on the connection that `CteQuery::connection(name)` names,
 or the default one (`db::using_connection` and open transactions apply). Every builder, expressions
@@ -233,7 +247,7 @@ or a source that isn't a plain table. The assignments are compiled as the select
 | `updateFrom` (PostgreSQL) | ✓ | — (an update with joins uses `ctid` instead) |
 | `delete` | ✓ | ✓ `delete` |
 | Eloquent: rows read into models | ✓ | ✓ `get::<Model>()` (`FromRow`) |
-| Eloquent: eager loads on a query with expressions | ✓ | — (join the expression with `into_source`; see above) |
+| Eloquent: eager loads on a query with expressions | ✓ | `load` on the models read, or join the expression with `into_source` (see above) |
 | `Model::from('tree')` | ✓ | — (laravel-rust models can't change their table; use `db::table("tree")` and read models) |
 | Relation macros, `paginate`, `chunk`, `cursor` on the query | ✓ | — (`get`, `first`, `count`, `into_query`; `into_query` streams with `cursor`) |
 | SQL Server, Oracle, SingleStore | ✓ | — (laravel-rust has no such driver) |
@@ -241,7 +255,7 @@ or a source that isn't a plain table. The assignments are compiled as the select
 
 ## What laravel-rust is missing
 
-These would let the crate drop its SQL rewriting and keep eager loads. Each is a framework API, not
+These would let the crate drop its SQL rewriting and keep the builder's own eager loads. Each is a framework API, not
 something this crate can add:
 
 - **The connection a builder names** (`Builder::connection_name`), so a builder's own connection
@@ -250,8 +264,6 @@ something this crate can add:
   could run through their own `get`, `paginate` and eager loads.
 - **A source for model queries** (`Builder<M>::from(source)`, Laravel's `Model::from('tree')`).
 - **`to_sql` for `update`, `delete` and `insert_using`**, so the crate wouldn't cut the select apart.
-- **Lazy eager loading of loaded models** (Laravel's `$models->load(...)`), to load relations on
-  models read from raw rows.
 - **A runtime `Raw` with bound values** (`db::raw!` takes run-time SQL only without bindings), so
   `into_source` could bind instead of writing literals. Dates, decimals and JSON can't be written as
   literals today and fail there.
