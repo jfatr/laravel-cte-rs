@@ -9,15 +9,15 @@ PostgreSQL 14+, MySQL 8 and MariaDB 10.5.2+.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.4", features = ["database-sqlite"] }
-laravel-cte-rs = "0.3"
+laravel = { package = "laravel-rust", version = "0.5", features = ["database-sqlite"] }
+laravel-cte-rs = "0.4"
 ```
 
-Requires Rust 1.99 and laravel-rust 0.4. The dependency on laravel-rust is a caret requirement, so
-it combines with any 0.4.x application. An application still on laravel-rust 0.3 uses
-`laravel-cte-rs = "0.2"` (0.2.1). The crate's `database-sqlite` (default),
-`database-postgres` and `database-mysql` features only matter when it is built on its own; an
-application already picks its driver on its own `laravel` dependency.
+Requires Rust 1.99 and laravel-rust 0.5. The dependency on laravel-rust is a caret requirement, so
+it combines with any 0.5.x application. An application still on laravel-rust 0.4 uses
+`laravel-cte-rs = "0.3"` (0.3.0), and one on laravel-rust 0.3 uses `laravel-cte-rs = "0.2"` (0.2.1).
+The crate's `database-sqlite` (default), `database-postgres` and `database-mysql` features only matter
+when it is built on its own; an application already picks its driver on its own `laravel` dependency.
 
 ## Usage
 
@@ -167,6 +167,55 @@ db::table("profiles")
 - `insert_using` compiles `with ... insert into ...` on PostgreSQL and SQLite and
   `insert into ... with ...` on MySQL and MariaDB.
 
+### Lost connections
+
+Since 0.5, laravel-rust runs a query once more when its connection drops, and that covers every
+statement of this crate, writes included. The server may have committed the first run before its reply was
+lost, so outside a transaction:
+
+- `insert_using` can insert its rows twice, unless a unique index stops the second run, which then fails.
+- `update` can apply a relative value twice (`views + 1`). Setting a fixed value is safe to repeat.
+- `update` and `delete` with a limit can take the next rows too: `limit(1)` can delete two.
+- The count returned is the second run's: `delete` can return 0 though it deleted the rows.
+
+Run a write that must not repeat in a transaction. Nothing is repeated there: the statement fails
+(`db::is_lost_connection` recognizes the error) and the server rolls it back.
+
+```rust,ignore
+db::transaction(async |_tx| {
+    db::table("jobs")
+        .order_by("id")
+        .limit(1)
+        .with_expression("u", db::table("users"))
+        .delete()
+        .await
+})
+.await?;
+```
+
+For a query with `.connection(name)`, open it on that connection: `db::connection(name)?.transaction(..)`.
+If the connection drops during the commit itself, the transaction still fails, and only the database can
+tell whether it was committed.
+
+### Vector searches
+
+Pass an embedding to `similar_to`, `cosine_distance` or `db::vector`, not a text. laravel-rust 0.5 embeds a
+text only when its own query runs, and `Builder::to_sql` leaves it out, so this crate fails before the
+statement runs rather than search for nothing. Embed the text first, with laravel-rust's `ai` feature:
+
+```rust,ignore
+let wine = laravel::ai::embed("wineries in Napa").for_query().await?.embedding;
+
+let rows: Vec<Document> = db::table("documents")
+    .similar_to("embedding", &*wine, 0.4)
+    .with_expression("u", db::table("users").filter(col("active").eq(true)))
+    .get()
+    .await?;
+```
+
+A query that joins the expression with `into_source` (see [Eloquent](#eloquent)) runs in the framework, and
+takes a text.
+
 ### Eloquent
 
 Model queries take the same methods, and `get::<User>()` reads the rows into models:
@@ -211,7 +260,7 @@ half of a tree) select the table's own columns with `db::table("users").select([
 
 ## How it works
 
-laravel-rust 0.4 has no clause before `select` and no way to extend its compiler, so the crate
+laravel-rust 0.5 has no clause before `select` and no way to extend its compiler, so the crate
 compiles the builder with the public `Builder::to_sql`, writes the `with` clause before it, and runs
 the statement with `Connection::query` on the connection that `CteQuery::connection(name)` names,
 or the default one (`db::using_connection` and open transactions apply). Every builder, expressions
@@ -244,6 +293,7 @@ or a source that isn't a plain table. The assignments are compiled as the select
 | `insertUsing` | ✓ | ✓ `insert_using` |
 | `update` | ✓ | ✓ `update(Assignments)` |
 | `update` / `delete` with joins or a limit | ✓ | ✓ (`rowid` / `ctid` on SQLite and PostgreSQL; MySQL multi-table) |
+| Repeating a statement after a lost connection, outside transactions | ✓ | ✓ (see [Lost connections](#lost-connections)) |
 | `updateFrom` (PostgreSQL) | ✓ | — (an update with joins uses `ctid` instead) |
 | `delete` | ✓ | ✓ `delete` |
 | Eloquent: rows read into models | ✓ | ✓ `get::<Model>()` (`FromRow`) |
@@ -264,6 +314,8 @@ something this crate can add:
   could run through their own `get`, `paginate` and eager loads.
 - **A source for model queries** (`Builder<M>::from(source)`, Laravel's `Model::from('tree')`).
 - **`to_sql` for `update`, `delete` and `insert_using`**, so the crate wouldn't cut the select apart.
+- **The texts of a vector search in `db::Sql`** (today they're in a private field), so the crate could
+  embed them instead of refusing them.
 - **A runtime `Raw` with bound values** (`db::raw!` takes run-time SQL only without bindings), so
   `into_source` could bind instead of writing literals. Dates, decimals and JSON can't be written as
   literals today and fail there.
@@ -271,6 +323,7 @@ something this crate can add:
 ## Development
 
 `scripts/check` runs every check a change must pass: formatting, clippy with `-D warnings`, the unit
-and integration tests (in-memory SQLite), doctests, docs and `cargo publish --dry-run`. The tests in
-`tests/servers.rs` need a PostgreSQL, MySQL or MariaDB server; the file's header shows how to run
-them. See [`AGENTS.md`](AGENTS.md) for the conventions.
+and integration tests (in-memory SQLite), doctests, docs and `cargo publish --dry-run`. The ignored tests
+(`tests/servers.rs`, `tests/lost_connection.rs`, `tests/vector_searches.rs` and others) need a PostgreSQL,
+MySQL or MariaDB server; each file's header shows how to run them. See [`AGENTS.md`](AGENTS.md) for the
+conventions.

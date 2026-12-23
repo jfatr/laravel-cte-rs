@@ -100,7 +100,7 @@ impl<M> WithExpressions<M> for CteQuery<M> {
 
 /// A query builder with common table expressions, which runs as `with [recursive] ... <query>`.
 ///
-/// laravel-rust 0.4 has no clause before `select`, so this type compiles the builder with
+/// laravel-rust 0.5 has no clause before `select`, so this type compiles the builder with
 /// [`Builder::to_sql`], puts the `with` clause before it, and runs the statement as raw SQL on the
 /// connection. Change the builder's clauses with [`scope`](Self::scope).
 ///
@@ -110,11 +110,23 @@ impl<M> WithExpressions<M> for CteQuery<M> {
 /// another connection fails. A builder that names its own connection
 /// (`.connection(..)` before the first `with_*` call, or a model with
 /// `#[model(connection = "..")]`) fails unless `.connection("..")` here names it again:
-/// laravel-rust 0.4 doesn't tell this crate which connection a builder names.
+/// laravel-rust 0.5 doesn't tell this crate which connection a builder names.
 ///
 /// Rows are read with [`FromRow`], which models implement. Eager loads (`with`, `with_count`) on
 /// the builder don't run: load relations on the models read with `laravel::model::ModelList::load`,
 /// or see the README for a model query that keeps them.
+///
+/// # Lost connections
+///
+/// laravel-rust runs a statement once more when its connection drops, except in a transaction.
+/// The server may have committed the first run, so a write can apply twice, and the number of rows it
+/// returns is the second run's. Run a write that must not repeat in `db::transaction`, or in
+/// [`Connection::transaction`] for a query with its own [`connection`](Self::connection).
+///
+/// # Vector searches
+///
+/// A text given to `similar_to`, `cosine_distance` or `db::vector` fails before the statement runs:
+/// laravel-rust embeds it only in its own queries. Embed it first and pass the vector.
 #[must_use = "a query does nothing until it runs"]
 pub struct CteQuery<M = ()> {
     query: Builder<M>,
@@ -247,7 +259,7 @@ impl<M> CteQuery<M> {
     /// The connection the statement runs on: the one [`connection`](Self::connection) names, or
     /// the default one for a builder on the default connection.
     ///
-    /// laravel-rust 0.4 has no accessor for the connection a builder names, so its `Debug`
+    /// laravel-rust 0.5 has no accessor for the connection a builder names, so its `Debug`
     /// output tells: anything but `on: Default` (a named connection, a model's own, or an output
     /// this crate doesn't know) fails rather than run the statement on the wrong database.
     fn resolve(&self) -> laravel::Result<Connection> {
@@ -337,10 +349,10 @@ impl<M> CteQuery<M> {
     ///
     /// Fails when the connection can't be resolved, when the builder names its own connection
     /// and [`connection`](Self::connection) doesn't, when an expression's builder names another
-    /// connection than the statement's, when a name (an expression, a column, a cycle or search
-    /// column, an alias) holds U+E000, the character this crate reserves for placeholders, when a
-    /// query can't compile, or when the database lacks an option the expressions use (see [`Cte`]
-    /// and [`recursion_limit`](Self::recursion_limit)).
+    /// connection than the statement's, when a query searches vectors by a text, when a name (an
+    /// expression, a column, a cycle or search column, an alias) holds U+E000, the character this
+    /// crate reserves for placeholders, when a query can't compile, or when the database lacks an
+    /// option the expressions use (see [`Cte`] and [`recursion_limit`](Self::recursion_limit)).
     pub fn to_sql(&self) -> laravel::Result<CompiledSql> {
         let connection = self.resolve()?;
         let (text, bindings) = self.compile_on(&connection)?.render(connection.driver());
@@ -434,7 +446,7 @@ impl<M> CteQuery<M> {
     /// The select as a derived table named `alias`, `(with ... select ...) as alias`, for a join
     /// or `db::table`. Its values are inlined as [`to_inline_sql`](Self::to_inline_sql) does.
     ///
-    /// A model query can't read from another table in laravel-rust 0.4, but it can join this one
+    /// A model query can't read from another table in laravel-rust 0.5, but it can join this one
     /// and keep its eager loads:
     ///
     /// ```no_run
@@ -473,6 +485,9 @@ impl<M> CteQuery<M> {
     /// Insert the rows of `query` into the builder's table, as PHP's `insertUsing`:
     /// `with ... insert into <table> (<columns>) <query>` (`insert into ... with ...` on MySQL and
     /// MariaDB). The builder must read from one table, as `db::table("posts")` does.
+    ///
+    /// After a [lost connection](Self#lost-connections) outside a transaction, the rows can be
+    /// inserted twice.
     ///
     /// # Errors
     ///
@@ -531,6 +546,9 @@ impl<M> CteQuery<M> {
     /// whose `rowid` (`ctid`) the builder selects, as Laravel does. On MySQL, joins compile to a
     /// multi-table update. MariaDB has no `with` before `update` and fails before it runs.
     ///
+    /// After a [lost connection](Self#lost-connections) outside a transaction, the update can
+    /// apply twice: `views + 1` adds 2, and a limited update can reach the next rows.
+    ///
     /// # Errors
     ///
     /// Fails as [`to_sql`](Self::to_sql) does, for a builder with `distinct`, `group by`, `having`, a
@@ -568,6 +586,10 @@ impl<M> CteQuery<M> {
 
     /// Delete the rows the builder matches, as `with ... delete from <table> where ...`. Joins,
     /// orderings and limits work as for [`update`](Self::update).
+    ///
+    /// After a [lost connection](Self#lost-connections) outside a transaction, the delete can run
+    /// twice: it can return 0 though it deleted the rows, and a limited delete can take the next
+    /// rows too.
     ///
     /// # Errors
     ///
@@ -838,7 +860,7 @@ fn assignments(connection: &Connection, values: &Assignments) -> laravel::Result
             .table(TABLE)
             .select(vec![value.clone().alias(ALIAS)])
             .to_sql()?;
-        let select = Fragment::compiled(driver, sql.text(), sql.bindings())?;
+        let select = Fragment::from_builder(driver, &sql)?;
         let Some(value) = select
             .as_str()
             .strip_prefix("select ")
@@ -865,7 +887,7 @@ fn assignments(connection: &Connection, values: &Assignments) -> laravel::Result
 
 /// Whether `builder` runs on the default connection, or on `connection` by its name.
 ///
-/// laravel-rust 0.4 has no accessor for the connection a builder names (the README asks for
+/// laravel-rust 0.5 has no accessor for the connection a builder names (the README asks for
 /// one), so its `Debug` output tells. It fails closed: a bound connection, another name or a
 /// `Debug` format this crate doesn't know count as another connection, so a statement never runs
 /// on a database its builders didn't name.
@@ -899,7 +921,7 @@ pub(crate) fn compile_builder<M>(
     }
     let driver = connection.driver();
     let sql = connection.table(db::sub(builder.clone(), ALIAS)).to_sql()?;
-    let wrapped = Fragment::compiled(driver, sql.text(), sql.bindings())?;
+    let wrapped = Fragment::from_builder(driver, &sql)?;
     let suffix = format!(") as {}", quote(driver, ALIAS)?);
     let Some(select) = wrapped
         .as_str()

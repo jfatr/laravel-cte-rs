@@ -19,7 +19,7 @@ the framework itself. Review every change against these rules.
 
 ## laravel-rust
 
-7. Depend on `laravel-rust` with a caret requirement (`version = "0.4"`), never an exact pin (`=0.4.x`):
+7. Depend on `laravel-rust` with a caret requirement (`version = "0.5"`), never an exact pin (`=0.5.x`):
    an exact pin cannot be combined with applications on a newer patch.
 8. Use the framework's public facade (`laravel::…`), never `laravel-rust-database` directly and never a
    `#[doc(hidden)]` item (`__name`).
@@ -42,7 +42,8 @@ the framework itself. Review every change against these rules.
 13. A bug fix comes with a regression test. Integration tests run a real laravel-rust application on
     in-memory SQLite (`tests/common`) and check rows, and the recorded SQL where its shape matters.
     `tests/servers.rs` covers PostgreSQL, MySQL and MariaDB; its tests are `#[ignore]` and need a
-    server (see the file's header).
+    server (see the file's header). So do `tests/lost_connection.rs` (PostgreSQL and MySQL) and
+    `tests/vector_searches.rs` (PostgreSQL with pgvector).
 14. A change to the public API updates the README examples and the comparison table with the PHP
     package.
 15. `Cargo.lock` stays committed, including for this library, so CI and advisory checks are reproducible.
