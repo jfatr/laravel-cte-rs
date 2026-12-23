@@ -6,7 +6,7 @@
 //! private-use character instead, so a piece of a compiled query keeps exactly its own values, and
 //! [`Fragment::render`] numbers the placeholders again for the whole statement.
 
-use laravel::db::{Driver, Value};
+use laravel::db::{Driver, Sql, Value};
 
 /// Stands in for one placeholder. It never comes from a compiled query: [`Fragment::compiled`]
 /// rejects text that holds it.
@@ -77,6 +77,40 @@ impl Fragment {
         Ok(Self {
             text,
             bindings: values,
+        })
+    }
+
+    /// Read a query that laravel-rust compiled.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`compiled`](Self::compiled) does, and when the query holds a text for a vector
+    /// search. laravel-rust embeds it when its own query runs; until then the text is in a private
+    /// field, and its value is an empty string, which is no vector.
+    pub(crate) fn from_builder(driver: Driver, sql: &Sql) -> laravel::Result<Self> {
+        let fragment = Self::compiled(driver, sql.text(), sql.bindings())?;
+        if fragment.lacks_an_embedding(driver) {
+            return Err(laravel::Error::msg(format!(
+                "laravel-cte-rs can't run a vector search by text, which laravel-rust embeds only in its own queries: embed the text first, with `laravel::ai::embed`, and pass the vector: {}",
+                sql.text()
+            )));
+        }
+        Ok(fragment)
+    }
+
+    /// Whether an empty string is read as a vector: `$1::vector` on PostgreSQL,
+    /// `vec_fromtext(?)` on MariaDB. The other databases have no vectors.
+    fn lacks_an_embedding(&self, driver: Driver) -> bool {
+        let mut parts = self.text.split(MARK);
+        let mut before = parts.next().unwrap_or_default();
+        self.bindings.iter().zip(parts).any(|(value, after)| {
+            let vector = match driver {
+                Driver::Postgres => after.starts_with("::vector"),
+                Driver::MariaDb => before.ends_with("vec_fromtext("),
+                _ => false,
+            };
+            before = after;
+            vector && matches!(value, Value::Text(Some(text)) if text.is_empty())
         })
     }
 
@@ -477,6 +511,25 @@ mod tests {
     fn a_count_mismatch_fails() {
         assert!(Fragment::compiled(Driver::Sqlite, "select ?", &[]).is_err());
         assert!(Fragment::compiled(Driver::MySql, "select 1", &values(&[1])).is_err());
+    }
+
+    #[test]
+    fn an_empty_text_read_as_a_vector_lacks_its_embedding() {
+        let lacks = |driver, sql, texts: &[&'static str]| {
+            let values: Vec<Value<'static>> = texts
+                .iter()
+                .map(|text| Value::Text(Some((*text).into())))
+                .collect();
+            Fragment::compiled(driver, sql, &values)
+                .unwrap()
+                .lacks_an_embedding(driver)
+        };
+        let postgres = "select $1 where (a <=> $2::vector) <= $3";
+        assert!(lacks(Driver::Postgres, postgres, &["", "", "x"]));
+        assert!(!lacks(Driver::Postgres, postgres, &["", "[1]", ""]));
+        let mariadb = "select ? where vec_distance_cosine(a, vec_fromtext(?)) <= ?";
+        assert!(lacks(Driver::MariaDb, mariadb, &["", "", "x"]));
+        assert!(!lacks(Driver::MariaDb, mariadb, &["", "[1]", ""]));
     }
 
     #[test]
