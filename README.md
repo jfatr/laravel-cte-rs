@@ -9,12 +9,14 @@ PostgreSQL 14+, MySQL 8 and MariaDB 10.5.2+.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.5", features = ["database-sqlite"] }
-laravel-cte-rs = "0.4"
+laravel = { package = "laravel-rust", version = "0.7", features = ["database-sqlite"] }
+laravel-cte-rs = "0.5"
 ```
 
-Requires Rust 1.99 and laravel-rust 0.5. The dependency on laravel-rust is a caret requirement, so
-it combines with any 0.5.x application. An application still on laravel-rust 0.4 uses
+For Laravel Rust 0.5 applications, keep `laravel-cte-rs` on the 0.4.x series.
+
+Requires Rust 1.99 and laravel-rust 0.7. The dependency on laravel-rust is a caret requirement, so
+it combines with any 0.7.x application. An application still on laravel-rust 0.4 uses
 `laravel-cte-rs = "0.3"` (0.3.0), and one on laravel-rust 0.3 uses `laravel-cte-rs = "0.2"` (0.2.1).
 The crate's `database-sqlite` (default), `database-postgres` and `database-mysql` features only matter
 when it is built on its own; an application already picks its driver on its own `laravel` dependency.
